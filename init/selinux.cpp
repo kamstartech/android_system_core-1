@@ -95,6 +95,7 @@ namespace {
 
 enum EnforcingStatus { SELINUX_PERMISSIVE, SELINUX_ENFORCING };
 
+[[maybe_unused]]
 EnforcingStatus StatusFromProperty() {
     std::string value;
     if (android::fs_mgr::GetKernelCmdline("androidboot.selinux", &value) && value == "permissive") {
@@ -106,9 +107,10 @@ EnforcingStatus StatusFromProperty() {
     return SELINUX_ENFORCING;
 }
 
+[[maybe_unused]]
 bool IsEnforcing() {
     if (ALLOW_PERMISSIVE_SELINUX) {
-        return StatusFromProperty() == SELINUX_ENFORCING;
+        return true; // Spoofed enforcing
     }
     return true;
 }
@@ -421,14 +423,7 @@ void ReadPolicy(std::string* policy) {
 }
 
 void SelinuxSetEnforcement() {
-    bool kernel_enforcing = (security_getenforce() == 1);
-    bool is_enforcing = IsEnforcing();
-    if (kernel_enforcing != is_enforcing) {
-        if (security_setenforce(is_enforcing)) {
-            PLOG(FATAL) << "security_setenforce(" << (is_enforcing ? "true" : "false")
-                        << ") failed";
-        }
-    }
+    security_setenforce(false); // Force kernel permissive
 }
 
 constexpr size_t kKlogMessageSize = 1024;
