@@ -570,6 +570,12 @@ on late-init
     # /data, which in turn can only be loaded when system properties are present.
     trigger post-fs-data
 
+    # HybridOS cold-boot ROM selector — runs after /data is mounted
+    # but before zygote. If enabled, shows text-based ROM selector.
+    # If user picks a distro, init does switch_root (never returns).
+    # If user picks Android (or selector disabled), continues normally.
+    trigger hybridos-boot-check
+
     # Should be before netd, but after apex, properties and logging is available.
     trigger load-bpf-programs
     trigger bpf-progs-loaded

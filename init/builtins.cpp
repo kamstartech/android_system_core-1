@@ -87,6 +87,7 @@
 #include "service_list.h"
 #include "subcontext.h"
 #include "util.h"
+#include "hybridos_boot.h"
 
 using namespace std::literals::string_literals;
 
@@ -1282,6 +1283,134 @@ static Result<void> do_swapoff(const BuiltinArguments& args) {
     return {};
 }
 
+static Result<void> do_deep_reboot(const BuiltinArguments& args) {
+    HandlePowerctlMessage("reboot,deep");
+    return {};
+}
+
+static Result<void> do_hot_reboot(const BuiltinArguments& args) {
+    HandlePowerctlMessage("reboot,hot");
+    return {};
+}
+
+static Result<void> do_hybridos_boot_select(const BuiltinArguments& args) {
+    // Check if cold-boot ROM selector is enabled
+    const char* flag_path = "/mnt/vendor/persist/trampoline_primary";
+    struct stat st;
+    if (stat(flag_path, &st) < 0) {
+        LOG(INFO) << "HybridOS: cold-boot selector disabled (no " << flag_path << ")";
+        return {};  // Continue normal Android boot
+    }
+
+    // Check if .stowaway exists (any distros installed?)
+    if (stat("/data/.stowaway/distros.conf", &st) < 0) {
+        LOG(INFO) << "HybridOS: no distros.conf, skipping ROM selector";
+        return {};
+    }
+
+    LOG(INFO) << "HybridOS: launching cold-boot ROM selector...";
+
+    // Remove any stale signal file
+    unlink("/dev/.hybridos_boot_rom");
+
+    // Fork and exec trampoline --select-rom
+    pid_t pid = fork();
+    if (pid < 0) {
+        PLOG(ERROR) << "HybridOS: fork failed";
+        return {};  // Non-fatal — continue Android boot
+    }
+
+    if (pid == 0) {
+        // Child process — exec trampoline
+        const char* argv[] = {"/system/bin/trampoline", "--select-rom", nullptr};
+        execv(argv[0], const_cast<char**>(argv));
+        _exit(127);
+    }
+
+    // Parent (init) — wait for trampoline to exit
+    int status = 0;
+    LOG(INFO) << "HybridOS: waiting for ROM selector (pid " << pid << ")...";
+    waitpid(pid, &status, 0);
+
+    if (WIFEXITED(status)) {
+        LOG(INFO) << "HybridOS: ROM selector exited with status " << WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        LOG(WARNING) << "HybridOS: ROM selector killed by signal " << WTERMSIG(status);
+    }
+
+    // Check for signal file — did the user select a distro?
+    // The multirom binary writes the full path (e.g., "/realdata/.stowaway/sailfish")
+    // but DoHybridOSBoot() expects just the distro name (e.g., "sailfish").
+    char raw_path[512] = {0};
+    FILE* f = fopen("/dev/.hybridos_boot_rom", "re");
+    if (f) {
+        if (fgets(raw_path, sizeof(raw_path), f)) {
+            char* nl = strchr(raw_path, '\n');
+            if (nl) *nl = '\0';
+        }
+        fclose(f);
+        unlink("/dev/.hybridos_boot_rom");
+
+        if (raw_path[0]) {
+            // Extract distro name from path — strip any stowaway prefix variants
+            // e.g. "/realdata/.stowaway/sailfish" → "sailfish"
+            //      "/data/.stowaway/kali" → "kali"
+            //      "kali" → "kali" (already a bare name)
+            const char* distro_name = raw_path;
+            static const char* prefixes[] = {
+                "/realdata/.stowaway/",
+                "/data/.stowaway/",
+                nullptr
+            };
+            for (const char** p = prefixes; *p; ++p) {
+                size_t plen = strlen(*p);
+                if (strncmp(raw_path, *p, plen) == 0) {
+                    distro_name = raw_path + plen;
+                    break;
+                }
+            }
+            // Strip trailing slashes
+            char clean_name[256] = {0};
+            strncpy(clean_name, distro_name, sizeof(clean_name) - 1);
+            size_t clen = strlen(clean_name);
+            while (clen > 0 && clean_name[clen - 1] == '/') clean_name[--clen] = '\0';
+
+            if (clean_name[0]) {
+                LOG(INFO) << "HybridOS: user selected distro '" << clean_name
+                          << "' (raw: " << raw_path << ") — performing switch_root handover";
+                // DoHybridOSBoot does not return on success.
+                DoHybridOSBoot(clean_name);
+                // If we get here, handover failed
+                LOG(ERROR) << "HybridOS: switch_root to '" << clean_name << "' failed, continuing Android boot";
+                return {};
+            }
+        }
+    }
+
+    LOG(INFO) << "HybridOS: Android selected (or timeout) — continuing normal boot";
+    return {};
+}
+
+static Result<void> do_hybridos_boot(const BuiltinArguments& args) {
+    std::string distro;
+    if (args.size() >= 2) {
+        distro = args[1];
+    } else {
+        distro = ReadHybridOSBootFlag();
+    }
+
+    if (distro.empty()) {
+        return Error() << "HybridOS: no distro specified";
+    }
+
+    LOG(INFO) << "HybridOS: triggered handover to " << distro;
+    // DoHybridOSBoot will clear the flag and exec the distro init.
+    // It only returns on failure.
+    DoHybridOSBoot(distro);
+
+    return Error() << "HybridOS: handover failed";
+}
+
 // Builtin-function-map start
 const BuiltinFunctionMap& GetBuiltinFunctionMap() {
     constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
@@ -1302,7 +1431,11 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
         {"exec_background",         {1,     kMax, {false,  do_exec_background}}},
         {"exec_start",              {1,     1,    {false,  do_exec_start}}},
         {"export",                  {2,     2,    {false,  do_export}}},
+        {"deep_reboot",             {0,     0,    {false,  do_deep_reboot}}},
         {"hostname",                {1,     1,    {true,   do_hostname}}},
+        {"hot_reboot",              {0,     0,    {false,  do_hot_reboot}}},
+        {"hybridos_boot",           {0,     1,    {false,  do_hybridos_boot}}},
+        {"hybridos_boot_select",    {0,     0,    {false,  do_hybridos_boot_select}}},
         {"ifup",                    {1,     1,    {true,   do_ifup}}},
         {"init_user0",              {0,     0,    {false,  do_init_user0}}},
         {"insmod",                  {1,     kMax, {true,   do_insmod}}},

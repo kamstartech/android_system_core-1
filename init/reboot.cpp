@@ -65,6 +65,7 @@
 #include "service.h"
 #include "service_list.h"
 #include "sigchld_handler.h"
+#include "hybridos_boot.h"
 #include "util.h"
 
 using namespace std::literals;
@@ -935,6 +936,103 @@ void HandlePowerctlMessage(const std::string& command) {
     ActionManager::GetInstance().QueueEventTrigger("shutdown");
     // Queue built-in shutdown_done
     auto shutdown_handler = [cmd, command, reboot_target, run_fsck](const BuiltinArguments&) {
+        // HybridOS: intercept custom reboot targets:
+        //   reboot,hot                — re-exec init second_stage
+        //   reboot,deep               — full re-init via MultiROM trampoline (shows UI)
+        //   reboot,hybridos,<distro>  — direct switch_root into distro
+        bool is_hot = (reboot_target == "hot");
+        bool is_deep = (reboot_target == "deep");
+        bool is_hybridos = (!is_hot && !is_deep && reboot_target.find("hybridos") == 0);
+
+        if (is_hot || is_deep || is_hybridos) {
+            std::string distro;
+            if (is_hybridos) {
+                auto parts = android::base::Split(reboot_target, ",");
+                if (parts.size() >= 2) {
+                    distro = parts[1];
+                } else {
+                    distro = ReadHybridOSBootFlag();
+                }
+            }
+
+            if (is_hot || is_deep || !distro.empty()) {
+                LOG(INFO) << "HybridOS: stopping Android services for "
+                          << (is_hot ? "hot reboot" :
+                             (is_deep ? "deep reset (MultiROM UI)" :
+                                        ("handover to " + distro)));
+
+                // Stop all non-critical services (mirrors DoReboot logic)
+                std::set<std::string> stop_first;
+                for (const auto& s : ServiceList::GetInstance()) {
+                    if (!s->IsShutdownCritical() &&
+                        !kDebuggingServices.count(s->name())) {
+                        stop_first.insert(s->name());
+                    }
+                }
+                StopServicesAndLogViolations(stop_first, 4s, true /* SIGTERM */);
+                StopServicesAndLogViolations(stop_first, 0ms, false /* SIGKILL */);
+                SubcontextTerminate();
+                StopServices(kDebuggingServices, 0ms, false /* SIGKILL */);
+                sync();
+
+                if (is_hot) {
+                    LOG(INFO) << "HybridOS: Hot Reboot: re-executing Android init (second_stage)";
+                    TurnOffBacklight();
+                    const char* args[] = {"/system/bin/init", "second_stage", nullptr};
+                    execv(args[0], const_cast<char**>(args));
+                    PLOG(ERROR) << "HybridOS: Hot Reboot: execv failed, falling back to reboot";
+                } else if (is_deep) {
+                    LOG(INFO) << "HybridOS: Deep Reset: fork+exec multirom ROM selector";
+                    if (security_setenforce(0) < 0) {
+                        PLOG(WARNING) << "HybridOS: failed to set SELinux permissive";
+                    }
+
+                    // Fork multirom as a child — init stays PID 1 for switch_root
+                    pid_t pid = fork();
+                    if (pid == 0) {
+                        // Child: exec multirom binary (shows UI, writes signal file)
+                        const char* args[] = {"/system/bin/multirom", nullptr};
+                        execv(args[0], const_cast<char**>(args));
+                        _exit(127);
+                    } else if (pid > 0) {
+                        int status = 0;
+                        waitpid(pid, &status, 0);
+                        LOG(INFO) << "HybridOS: multirom exited with status " << status;
+
+                        // Check if multirom wrote a boot selection
+                        std::string boot_path;
+                        if (android::base::ReadFileToString("/dev/.hybridos_boot_rom", &boot_path)) {
+                            boot_path.erase(boot_path.find_last_not_of(" \n\r\t") + 1);
+                            unlink("/dev/.hybridos_boot_rom");
+                            if (!boot_path.empty()) {
+                                LOG(INFO) << "HybridOS: ROM selected: " << boot_path;
+                                auto pos = boot_path.rfind('/');
+                                std::string distro_name = (pos != std::string::npos)
+                                    ? boot_path.substr(pos + 1) : boot_path;
+                                LOG(INFO) << "HybridOS: booting distro '" << distro_name << "'";
+                                DoHybridOSBoot(distro_name);
+                                LOG(ERROR) << "HybridOS: DoHybridOSBoot failed, falling back to normal reboot";
+                            }
+                        } else {
+                            LOG(INFO) << "HybridOS: no ROM selected (signal file not found), rebooting";
+                        }
+                    } else {
+                        PLOG(ERROR) << "HybridOS: fork failed";
+                    }
+                    // Fall through to DoReboot with empty target = normal Android reboot
+                    // (NOT "deep" which bootloader doesn't understand → fastboot)
+                    DoReboot(cmd, command, "", run_fsck);
+                    return Result<void>{};
+                    // NOTREACHED
+                } else {
+                    LOG(INFO) << "HybridOS: Android services stopped, booting " << distro;
+                    DoHybridOSBoot(distro);
+                    LOG(ERROR) << "HybridOS: handover failed, falling back to reboot";
+                }
+            } else {
+                LOG(ERROR) << "HybridOS: no distro specified for hybridos target, rebooting normally";
+            }
+        }
         DoReboot(cmd, command, reboot_target, run_fsck);
         return Result<void>{};
     };

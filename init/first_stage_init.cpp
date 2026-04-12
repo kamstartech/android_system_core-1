@@ -556,12 +556,33 @@ int FirstStageMain(int argc, char** argv) {
     setenv(kEnvFirstStageStartedAt, std::to_string(start_time.time_since_epoch().count()).c_str(),
            1);
 
-    const char* path = "/system/bin/init";
-    const char* args[] = {path, "selinux_setup", nullptr};
     auto fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     dup2(fd, STDOUT_FILENO);
     dup2(fd, STDERR_FILENO);
     close(fd);
+
+    // HybridOS: Trampoline primary boot — DISABLED pending early-boot device
+    // node fix.  The trampoline needs /dev/graphics/fb0 and /dev/input/* which
+    // don't exist until ueventd runs (after selinux_setup + second_stage).
+    // TODO: Add ueventd cold-boot trigger or manual mknod to trampoline before
+    //       re-enabling this hook.
+    // Enable:  touch /mnt/vendor/persist/trampoline_primary
+    // Disable: rm    /mnt/vendor/persist/trampoline_primary
+#if 0
+    {
+        const char* flag  = "/mnt/vendor/persist/trampoline_primary";
+        const char* tramp = "/system/bin/trampoline";
+        if (access(flag, F_OK) == 0 && access(tramp, X_OK) == 0) {
+            LOG(INFO) << "HybridOS: trampoline_primary flag found — exec trampoline as PID 1";
+            const char* tramp_args[] = {tramp, "--primary", nullptr};
+            execv(tramp, const_cast<char**>(tramp_args));
+            PLOG(ERROR) << "HybridOS: execv(trampoline) failed, falling through to normal init";
+        }
+    }
+#endif
+
+    const char* path = "/system/bin/init";
+    const char* args[] = {path, "selinux_setup", nullptr};
     execv(path, const_cast<char**>(args));
 
     // execv() only returns if an error happened, in which case we

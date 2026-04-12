@@ -78,6 +78,7 @@
 #include "proto_utils.h"
 #include "reboot.h"
 #include "reboot_utils.h"
+#include "hybridos_boot.h"
 #include "second_stage_resources.h"
 #include "security.h"
 #include "selabel.h"
@@ -998,7 +999,6 @@ int SecondStageMain(int argc, char** argv) {
     // Mount extra filesystems required during second stage init
     MountExtraFilesystems();
 
-    // Now set up SELinux for second stage.
     SelabelInitialize();
     SelinuxRestoreContext();
 

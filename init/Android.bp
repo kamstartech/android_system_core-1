@@ -63,6 +63,7 @@ init_device_sources = [
     "first_stage_init.cpp",
     "first_stage_mount.cpp",
     "fscrypt_init_extensions.cpp",
+    "hybridos_boot.cpp",
     "init.cpp",
     "lmkd_service.cpp",
     "modalias_handler.cpp",
