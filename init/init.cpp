@@ -57,8 +57,10 @@
 #include <libgsi/libgsi.h>
 #include <libsnapshot/snapshot.h>
 #include <logwrap/logwrap.h>
+#ifndef HYBRIS_BUILD
 #include <processgroup/processgroup.h>
 #include <processgroup/setup.h>
+#endif
 #include <selinux/android.h>
 #include <unwindstack/AndroidUnwinder.h>
 
@@ -337,6 +339,12 @@ static void LoadBootScripts(ActionManager& action_manager, ServiceList& service_
     std::string bootscript = GetProperty("ro.boot.init_rc", "");
     if (bootscript.empty()) {
         parser.ParseConfig("/system/etc/init/hw/init.rc");
+#ifdef HYBRIS_BUILD
+        parser.ParseConfig("/usr/libexec/droid-hybris/system/etc/init/hw/init.rc");
+        if (!parser.ParseConfig("/usr/libexec/droid-hybris/system/etc/init")) {
+            late_import_paths.emplace_back("/usr/libexec/droid-hybris/system/etc/init");
+        }
+#endif
         if (!parser.ParseConfig("/system/etc/init")) {
             late_import_paths.emplace_back("/system/etc/init");
         }
@@ -633,6 +641,7 @@ static Result<void> wait_for_coldboot_done_action(const BuiltinArguments& args) 
 }
 
 static Result<void> SetupCgroupsAction(const BuiltinArguments&) {
+#ifndef HYBRIS_BUILD
     if (!CgroupsAvailable()) {
         LOG(INFO) << "Cgroups support in kernel is not enabled";
         return {};
@@ -640,6 +649,7 @@ static Result<void> SetupCgroupsAction(const BuiltinArguments&) {
     if (!CgroupSetup()) {
         return ErrnoError() << "Failed to setup cgroups";
     }
+#endif // !HYBRIS_BUILD
 
     return {};
 }
@@ -870,9 +880,11 @@ static void RecordStageBoottimes(const boot_clock::time_point& second_stage_star
 
     SetProperty("ro.boottime.init.first_stage",
                 std::to_string(selinux_start_time_ns - first_stage_start_time_ns));
+#ifndef HYBRIS_BUILD
     SetProperty("ro.boottime.init.selinux",
                 std::to_string(second_stage_start_time.time_since_epoch().count() -
                                selinux_start_time_ns));
+#endif
     if (auto init_module_time_str = getenv(kEnvInitModuleDurationMs); init_module_time_str) {
         SetProperty("ro.boottime.init.modules", init_module_time_str);
         unsetenv(kEnvInitModuleDurationMs);
@@ -938,7 +950,9 @@ int SecondStageMain(int argc, char** argv) {
     InitKernelLogging(argv);
     LOG(INFO) << "init second stage started!";
 
+#ifndef SYSTEMD_SELINUX
     SelinuxSetupKernelLogging();
+#endif
 
     // Update $PATH in the case the second stage init is newer than first stage init, where it is
     // first set.
@@ -999,8 +1013,10 @@ int SecondStageMain(int argc, char** argv) {
     // Mount extra filesystems required during second stage init
     MountExtraFilesystems();
 
+#ifndef SYSTEMD_SELINUX
     SelabelInitialize();
     SelinuxRestoreContext();
+#endif
 
     Epoll epoll;
     if (auto result = epoll.Open(); !result.ok()) {
@@ -1034,9 +1050,11 @@ int SecondStageMain(int argc, char** argv) {
     const BuiltinFunctionMap& function_map = GetBuiltinFunctionMap();
     Action::set_function_map(&function_map);
 
+#ifndef HYBRIS_BUILD
     if (!SetupMountNamespaces()) {
         PLOG(FATAL) << "SetupMountNamespaces failed";
     }
+#endif
 
     InitializeSubcontext();
 
@@ -1095,6 +1113,11 @@ int SecondStageMain(int argc, char** argv) {
 
     // Run all property triggers based on current state of the properties.
     am.QueueBuiltinAction(queue_property_triggers_action, "queue_property_triggers");
+
+#ifdef HYBRIS_BUILD
+    // Run actions when all boot up is done and init is ready
+    am.QueueEventTrigger("ready");
+#endif
 
     // Restore prio before main loop
     setpriority(PRIO_PROCESS, 0, 0);

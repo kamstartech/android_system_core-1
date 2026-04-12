@@ -195,6 +195,7 @@ bool GetVendorMappingVersion(std::string* plat_vers) {
 
 constexpr const char plat_policy_cil_file[] = "/system/etc/selinux/plat_sepolicy.cil";
 
+#ifndef SYSTEMD_SELINUX
 bool IsSplitPolicyDevice() {
     return access(plat_policy_cil_file, R_OK) != -1;
 }
@@ -486,6 +487,7 @@ void SelinuxRestoreContext() {
     RestoreconIfExists("/metadata/gsi",
                        SELINUX_ANDROID_RESTORECON_RECURSE | SELINUX_ANDROID_RESTORECON_SKIP_SEHASH);
 }
+#endif // !SYSTEMD_SELINUX
 
 int SelinuxKlogCallback(int type, const char* fmt, ...) {
     android::base::LogSeverity severity = android::base::ERROR;
@@ -557,6 +559,7 @@ int SelinuxGetVendorAndroidVersion() {
 // This is for R system.img/system_ext.img to work on old vendor.img as system_ext.img
 // is introduced in R. We mount system_ext in second stage init because the first-stage
 // init in boot.img won't be updated in the system-only OTA scenario.
+#ifndef SYSTEMD_SELINUX
 void MountMissingSystemPartitions() {
     android::fs_mgr::Fstab fstab;
     if (!ReadDefaultFstab(&fstab)) {
@@ -692,8 +695,10 @@ void LoadSelinuxPolicyAndroid() {
         snapuserd_helper = nullptr;
     }
 }
+#endif // !SYSTEMD_SELINUX
 
 int SetupSelinux(char** argv) {
+#ifndef SYSTEMD_SELINUX
     SetStdioToDevNull(argv);
     InitKernelLogging(argv);
 
@@ -732,8 +737,13 @@ int SetupSelinux(char** argv) {
     }
 
     setenv(kEnvSelinuxStartedAt, std::to_string(start_time.time_since_epoch().count()).c_str(), 1);
+#endif // !SYSTEMD_SELINUX
 
+#ifdef HYBRIS_BUILD
+    const char* path = "/sbin/droid-hal-init";
+#else
     const char* path = "/system/bin/init";
+#endif
     const char* args[] = {path, "second_stage", nullptr};
     execv(path, const_cast<char**>(args));
 
