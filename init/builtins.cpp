@@ -662,7 +662,7 @@ static Result<void> do_mount_all(const BuiltinArguments& args) {
 
     auto mount_fstab_result = fs_mgr_mount_all(&fstab, mount_all->mode);
 #else
-    MountAllResult mount_fstab_result = {0,0};
+    int mount_fstab_result = 0;
 #endif
     SetProperty(prop_name, std::to_string(t.duration().count()));
 

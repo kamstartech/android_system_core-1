@@ -33,6 +33,15 @@
 #include <sys/select.h>
 #include <sys/system_properties.h>
 #include <sys/types.h>
+
+#ifdef HYBRIS_BUILD
+#ifndef PROP_MSG_GETPROP
+#define PROP_MSG_GETPROP 2
+#endif
+#ifndef PROP_MSG_LISTPROP
+#define PROP_MSG_LISTPROP 3
+#endif
+#endif // HYBRIS_BUILD
 #include <sys/un.h>
 #include <unistd.h>
 #include <wchar.h>

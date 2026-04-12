@@ -195,7 +195,13 @@ bool GetVendorMappingVersion(std::string* plat_vers) {
 
 constexpr const char plat_policy_cil_file[] = "/system/etc/selinux/plat_sepolicy.cil";
 
+constexpr size_t kKlogMessageSize = 1024;
+
+}  // namespace (close anonymous namespace before conditional block)
+
 #ifndef SYSTEMD_SELINUX
+namespace {
+
 bool IsSplitPolicyDevice() {
     return access(plat_policy_cil_file, R_OK) != -1;
 }
@@ -427,8 +433,6 @@ void SelinuxSetEnforcement() {
     security_setenforce(false); // Force kernel permissive
 }
 
-constexpr size_t kKlogMessageSize = 1024;
-
 void SelinuxAvcLog(char* buf) {
     struct NetlinkMessage {
         nlmsghdr hdr;
@@ -514,7 +518,9 @@ int SelinuxKlogCallback(int type, const char* fmt, ...) {
     }
 
     if (type == SELINUX_AVC) {
+#ifndef SYSTEMD_SELINUX
         SelinuxAvcLog(buf);
+#endif
     } else {
         android::base::KernelLogger(android::base::MAIN, severity, "selinux", nullptr, 0, buf);
     }
@@ -527,6 +533,11 @@ void SelinuxSetupKernelLogging() {
     selinux_set_callback(SELINUX_CB_LOG, cb);
 }
 
+#ifdef SYSTEMD_SELINUX
+int SelinuxGetVendorAndroidVersion() {
+    return __ANDROID_API_FUTURE__;
+}
+#else
 int SelinuxGetVendorAndroidVersion() {
     if (IsMicrodroid()) {
         // As of now Microdroid doesn't have any vendor code.
@@ -555,6 +566,7 @@ int SelinuxGetVendorAndroidVersion() {
     }();
     return vendor_android_version;
 }
+#endif // SYSTEMD_SELINUX
 
 // This is for R system.img/system_ext.img to work on old vendor.img as system_ext.img
 // is introduced in R. We mount system_ext in second stage init because the first-stage
