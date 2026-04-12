@@ -151,7 +151,9 @@ class Service {
             flags_ &= ~SVC_ONESHOT;
         }
     }
+#ifndef HYBRIS_BUILD
     const Subcontext* subcontext() const { return subcontext_; }
+#endif
     const std::string& filename() const { return filename_; }
     void set_filename(const std::string& name) { filename_ = name; }
     static int GetSigchldFd() {
@@ -201,7 +203,9 @@ class Service {
     // Environment variables that only get applied to the next run.
     std::vector<std::pair<std::string, std::string>> once_environment_vars_;
 
+#ifndef HYBRIS_BUILD
     const Subcontext* const subcontext_;
+#endif
     Action onrestart_;  // Commands to execute on restart.
 
     std::vector<std::string> writepid_files_;

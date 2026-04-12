@@ -1396,3 +1396,31 @@ on property:sys.snapshotctl.map=requested
 on property:sys.snapshotctl.unmap=requested
     exec - root root system -- /system/bin/snapshotctl unmap
     setprop sys.snapshotctl.unmap "finished"
+
+# Hybris: trigger run after boot finished
+on ready
+    class_start mer
+
+# Hybris: notify systemd that droid-hal-init is done
+service droid_init_done /bin/sh /usr/bin/droid/droid-init-done.sh
+    class mer
+    oneshot
+    disabled
+
+# Hybris: handle shutdown from systemd
+on property:hybris.shutdown=*
+    class_stop late_start
+    class_stop main
+    class_stop charger
+    class_stop hal
+    class_stop early_hal
+    class_stop core
+
+# Hybris: Mer late_start trigger
+on property:droid.late_start=trigger_late_start
+    class_start main
+    class_start late_start
+
+# Hybris: recovery update
+on property:persist.sys.recovery_update=true
+    start flash_recovery

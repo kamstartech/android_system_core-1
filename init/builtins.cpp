@@ -441,6 +441,11 @@ static Result<void> make_dir_with_options(const MkdirOptions& options) {
 
 // mkdir <path> [mode] [owner] [group] [<option> ...]
 static Result<void> do_mkdir(const BuiltinArguments& args) {
+#ifdef HYBRIS_BUILD
+    if (args[1] == "/tmp") {
+        return {};
+    }
+#endif
     auto options = ParseMkdir(args.args);
     if (!options.ok()) return options.error();
     return make_dir_with_options(*options);
@@ -448,10 +453,14 @@ static Result<void> do_mkdir(const BuiltinArguments& args) {
 
 /* umount <path> */
 static Result<void> do_umount(const BuiltinArguments& args) {
+#ifdef HYBRIS_BUILD
+    return {};
+#else
     if (umount(args[1].c_str()) < 0) {
         return ErrnoError() << "umount() failed";
     }
     return {};
+#endif
 }
 
 static struct {
@@ -479,6 +488,11 @@ static struct {
 
 /* mount <type> <device> <path> <flags ...> <options> */
 static Result<void> do_mount(const BuiltinArguments& args) {
+#ifdef HYBRIS_BUILD
+    (void)args;
+    (void)mount_flags;
+    return {};
+#else
     const char* options = nullptr;
     unsigned flags = 0;
     bool wait = false;
@@ -541,6 +555,7 @@ static Result<void> do_mount(const BuiltinArguments& args) {
     }
 
     return {};
+#endif
 }
 
 /* Imports .rc files from the specified paths. Default ones are applied if none is given.
@@ -633,6 +648,7 @@ static Result<void> do_mount_all(const BuiltinArguments& args) {
     std::string prop_name = "ro.boottime.init.mount_all."s + prop_post_fix;
     android::base::Timer t;
 
+#ifndef HYBRIS_BUILD
     Fstab fstab;
     if (mount_all->fstab_path.empty()) {
         if (!ReadDefaultFstab(&fstab)) {
@@ -645,12 +661,18 @@ static Result<void> do_mount_all(const BuiltinArguments& args) {
     }
 
     auto mount_fstab_result = fs_mgr_mount_all(&fstab, mount_all->mode);
+#else
+    MountAllResult mount_fstab_result = {0,0};
+#endif
     SetProperty(prop_name, std::to_string(t.duration().count()));
 
     if (mount_all->import_rc) {
         import_late(mount_all->rc_paths);
     }
 
+#ifdef HYBRIS_BUILD
+    queue_event = false;
+#endif
     if (queue_event) {
         /* queue_fs_event will queue event based on mount_fstab return code
          * and return processed return code*/
@@ -1182,7 +1204,11 @@ static Result<void> do_mark_post_data(const BuiltinArguments& args) {
 }
 
 static Result<void> GenerateLinkerConfiguration() {
+#ifdef HYBRIS_BUILD
+    const char* linkerconfig_binary = "/usr/libexec/droid-hybris/system/bin/linkerconfig";
+#else
     const char* linkerconfig_binary = "/apex/com.android.runtime/bin/linkerconfig";
+#endif
     const char* linkerconfig_target = "/linkerconfig";
     const char* arguments[] = {linkerconfig_binary, "--target", linkerconfig_target};
 

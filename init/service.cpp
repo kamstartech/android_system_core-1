@@ -35,7 +35,9 @@
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <cutils/sockets.h>
+#ifndef HYBRIS_BUILD
 #include <processgroup/processgroup.h>
+#endif
 #include <selinux/selinux.h>
 #include <sys/signalfd.h>
 
@@ -75,6 +77,7 @@ using android::base::WriteStringToFile;
 namespace android {
 namespace init {
 
+#ifndef HYBRIS_BUILD
 static Result<std::string> ComputeContextFromExecutable(const std::string& service_path) {
     std::string computed_context;
 
@@ -115,6 +118,7 @@ static Result<std::string> ComputeContextFromExecutable(const std::string& servi
     }
     return computed_context;
 }
+#endif // !HYBRIS_BUILD
 
 static bool ExpandArgsAndExecv(const std::vector<std::string>& args, bool sigstop) {
     std::vector<std::string> expanded_args;
@@ -164,7 +168,9 @@ Service::Service(const std::string& name, unsigned flags, std::optional<uid_t> u
                  .priority = 0},
       namespaces_{.flags = namespace_flags},
       seclabel_(seclabel),
+#ifndef HYBRIS_BUILD
       subcontext_(subcontext_for_restart_commands),
+#endif
       onrestart_(false, subcontext_for_restart_commands, "<Service '" + name + "' onrestart>", 0,
                  "onrestart", {}),
       oom_score_adjust_(DEFAULT_OOM_SCORE_ADJUST),
@@ -208,6 +214,10 @@ void Service::KillProcessGroup(int signal) {
     if (!process_cgroup_empty_ || IsRunning()) {
         LOG(INFO) << "Sending signal " << signal << " to service '" << name_ << "' (pid " << pid_
                   << ") process group...";
+#ifdef HYBRIS_BUILD
+        kill(pid_, signal);
+        process_cgroup_empty_ = true;
+#else
         int r;
         if (signal == SIGTERM) {
             r = killProcessGroupOnce(uid(), pid_, signal);
@@ -216,6 +226,7 @@ void Service::KillProcessGroup(int signal) {
         }
 
         if (r == 0) process_cgroup_empty_ = true;
+#endif
     }
 
     if (oom_score_adjust_ != DEFAULT_OOM_SCORE_ADJUST) {
@@ -242,11 +253,13 @@ void Service::SetProcessAttributesAndCaps(InterprocessFifo setsid_finished) {
         LOG(FATAL) << "cannot set attribute for " << name_ << ": " << result.error();
     }
 
+#ifndef HYBRIS_BUILD
     if (!seclabel_.empty()) {
         if (setexeccon(seclabel_.c_str()) < 0) {
             PLOG(FATAL) << "cannot setexeccon('" << seclabel_ << "') for " << name_;
         }
     }
+#endif
 
     if (capabilities_) {
         if (!SetCapsForExec(*capabilities_)) {
@@ -295,9 +308,11 @@ void Service::Reap(const siginfo_t& siginfo) {
 
     if (flags_ & SVC_EXEC) UnSetExec();
 
+#ifndef HYBRIS_BUILD
     if (name_ == "zygote" || name_ == "zygote64") {
         removeAllEmptyProcessGroups();
     }
+#endif
 
     if (flags_ & SVC_TEMPORARY) return;
 
@@ -488,6 +503,7 @@ Result<void> Service::CheckConsole() {
 
 // Configures the memory cgroup properties for the service.
 void Service::ConfigureMemcg() {
+#ifndef HYBRIS_BUILD
     if (swappiness_ != -1) {
         if (!setProcessGroupSwappiness(uid(), pid_, swappiness_)) {
             PLOG(ERROR) << "setProcessGroupSwappiness failed";
@@ -526,6 +542,7 @@ void Service::ConfigureMemcg() {
             PLOG(ERROR) << "setProcessGroupLimit failed";
         }
     }
+#endif // !HYBRIS_BUILD
 }
 
 // Enters namespaces, sets environment variables, writes PID files and runs the service executable.
@@ -546,6 +563,7 @@ void Service::RunService(const std::vector<Descriptor>& descriptors,
         descriptor.Publish();
     }
 
+#ifndef HYBRIS_BUILD
     if (auto result = WritePidToFiles(&writepid_files_); !result.ok()) {
         LOG(ERROR) << "failed to write pid to files: " << result.error();
     }
@@ -575,6 +593,7 @@ void Service::RunService(const std::vector<Descriptor>& descriptors,
             LOG(ERROR) << "failed to set task profiles";
         }
     }
+#endif // !HYBRIS_BUILD
 
     // As requested, set our gid, supplemental gids, uid, context, and
     // priority. Aborts on failure.
@@ -641,6 +660,7 @@ Result<void> Service::Start() {
     }
 
     std::string scon;
+#ifndef HYBRIS_BUILD
     if (!seclabel_.empty()) {
         scon = seclabel_;
     } else {
@@ -650,6 +670,7 @@ Result<void> Service::Start() {
         }
         scon = *result;
     }
+#endif
 
     if (!mount_namespace_.has_value()) {
         // remember from which mount namespace the service should start
@@ -714,6 +735,7 @@ Result<void> Service::Start() {
     start_order_ = next_start_order_++;
     process_cgroup_empty_ = false;
 
+#ifndef HYBRIS_BUILD
     if (CgroupsAvailable()) {
         bool use_memcg = swappiness_ != -1 || soft_limit_in_bytes_ != -1 || limit_in_bytes_ != -1 ||
                          limit_percent_ != -1 || !limit_property_.empty();
@@ -773,6 +795,7 @@ Result<void> Service::Start() {
     }
 
     setsid_finished.Close();
+#endif
 
     NotifyStateChange("running");
     reboot_on_failure.Disable();

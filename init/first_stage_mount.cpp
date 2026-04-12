@@ -270,6 +270,7 @@ bool FirstStageMountVBootV2::DoCreateDevices() {
 
 bool FirstStageMountVBootV2::DoFirstStageMount() {
     RequestTradeInModeWipeIfNeeded();
+#ifndef HYBRIS_BUILD
 
     if (!IsDmLinearEnabled() && fstab_.empty()) {
         // Nothing to mount.
@@ -279,6 +280,7 @@ bool FirstStageMountVBootV2::DoFirstStageMount() {
 
     if (!MountPartitions()) return false;
 
+#endif // !HYBRIS_BUILD
     return true;
 }
 

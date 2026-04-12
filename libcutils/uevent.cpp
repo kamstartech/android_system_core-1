@@ -21,6 +21,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#ifdef HYBRIS_BUILD
+#include <stdlib.h>
+#endif
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -144,6 +147,11 @@ int uevent_bind(int socket) {
             .nl_pid = 0,
             .nl_groups = 0xffffffff,
     };
+#ifdef HYBRIS_BUILD
+    char* nl_groups_env = getenv("UEVENT_NETLINK_GROUPS");
+    if(nl_groups_env != NULL)
+      addr.nl_groups = strtoul(nl_groups_env, NULL, 0);
+#endif
     return bind(socket, (struct sockaddr*)&addr, sizeof(addr));
 }
 

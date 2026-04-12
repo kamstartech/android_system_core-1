@@ -702,6 +702,7 @@ Result<void> ServiceParser::EndSection() {
                            << "' with a config in APEX";
         }
 
+#ifndef HYBRIS_BUILD
         std::string context = service_->subcontext() ? service_->subcontext()->context() : "";
         std::string old_context =
                 old_service->subcontext() ? old_service->subcontext()->context() : "";
@@ -709,6 +710,7 @@ Result<void> ServiceParser::EndSection() {
             return Error() << "service '" << service_->name() << "' overrides another service "
                            << "across the treble boundary.";
         }
+#endif
 
         service_list_->RemoveService(*old_service);
         old_service = nullptr;

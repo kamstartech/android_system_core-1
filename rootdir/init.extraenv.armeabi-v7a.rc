@@ -1,0 +1,2 @@
+on early-init
+    export LD_LIBRARY_PATH /vendor/lib:/system/lib

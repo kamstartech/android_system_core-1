@@ -173,6 +173,9 @@ bool CanReadProperty(const std::string& source_context, const std::string& name)
 
 static bool CheckMacPerms(const std::string& name, const char* target_context,
                           const char* source_context, const ucred& cr) {
+#ifdef HYBRIS_BUILD
+    return true;
+#endif
     if (!target_context || !source_context) {
         return false;
     }
@@ -195,6 +198,14 @@ void NotifyPropertyChange(const std::string& name, const std::string& value) {
         PropertyChanged(name, value);
     }
 }
+
+#ifdef HYBRIS_BUILD
+typedef struct prop_msg_s {
+    unsigned cmd;
+    char name[PROP_NAME_MAX];
+    char value[PROP_VALUE_MAX];
+} prop_msg_t;
+#endif
 
 class AsyncRestorecon {
   public:
@@ -282,16 +293,33 @@ class SocketConnection {
     }
 
     bool GetSourceContext(std::string* source_context) const {
+#ifdef HYBRIS_BUILD
+        *source_context = "";
+#else
         char* c_source_context = nullptr;
         if (getpeercon(socket_.get(), &c_source_context) != 0) {
             return false;
         }
         *source_context = c_source_context;
         freecon(c_source_context);
+#endif
         return true;
     }
 
     [[nodiscard]] int Release() { return socket_.release(); }
+
+#ifdef HYBRIS_BUILD
+    bool SendLegacyPropMsg(std::string name, std::string value) {
+        int result = 0;
+        prop_msg_t prop_msg;
+        memset(&prop_msg, 0, sizeof(prop_msg_t));
+        prop_msg.cmd = 0;
+        strlcpy(prop_msg.name, name.c_str(), PROP_NAME_MAX);
+        strlcpy(prop_msg.value, value.c_str(), PROP_VALUE_MAX);
+        result = TEMP_FAILURE_RETRY(send(socket_.get(), &prop_msg, sizeof(prop_msg_t), 0));
+        return (result == sizeof(prop_msg_t));
+    }
+#endif
 
     const ucred& cred() { return cred_; }
 
@@ -597,6 +625,10 @@ uint32_t HandlePropertySetNoSocket(const std::string& name, const std::string& v
 
 static void handle_property_set_fd(int fd) {
     static constexpr uint32_t kDefaultSocketTimeout = 2000; /* ms */
+#ifdef HYBRIS_BUILD
+    char rproperty[PROP_VALUE_MAX];
+    const prop_info *pi;
+#endif
 
     int s = accept4(fd, nullptr, nullptr, SOCK_CLOEXEC);
     if (s == -1) {
@@ -685,6 +717,45 @@ static void handle_property_set_fd(int fd) {
         break;
       }
 
+#ifdef HYBRIS_BUILD
+    case PROP_MSG_GETPROP: {
+        int ret;
+        char prop_name[PROP_NAME_MAX];
+        char prop_value[PROP_VALUE_MAX];
+
+        if (!socket.RecvChars(prop_name, PROP_NAME_MAX, &timeout_ms) ||
+            !socket.RecvChars(prop_value, PROP_VALUE_MAX, &timeout_ms)) {
+            PLOG(ERROR) << "sys_prop(PROP_MSG_GETPROP): error while reading name from the socket";
+            return;
+        }
+
+        prop_name[PROP_NAME_MAX-1] = 0;
+        prop_value[PROP_VALUE_MAX-1] = 0;
+
+        if (!IsLegalPropertyName(prop_name)) {
+            PLOG(ERROR) << "sys_prop(PROP_MSG_GETPROP): illegal property name. Got: " << prop_name;
+            return;
+        }
+
+        ret = __system_property_get(prop_name, rproperty);
+        if (ret) {
+            strlcpy(prop_value, rproperty, sizeof(prop_value));
+        }
+
+        socket.SendLegacyPropMsg(prop_name, prop_value);
+        break;
+      }
+    case PROP_MSG_LISTPROP: {
+        char prop_name[PROP_NAME_MAX];
+        char prop_value[PROP_VALUE_MAX];
+        for(int n = 0; (pi = __system_property_find_nth(n)); n++) {
+            prop_name[0] = prop_value[0] = 0;
+            __system_property_read(pi, prop_name, prop_value);
+            socket.SendLegacyPropMsg(prop_name, prop_value);
+        }
+        break;
+      }
+#endif // HYBRIS_BUILD
     default:
         LOG(ERROR) << "sys_prop: invalid command " << cmd;
         socket.SendUint32(PROP_ERROR_INVALID_CMD);
@@ -1418,7 +1489,9 @@ void PropertyInit() {
     mkdir("/dev/__properties__", S_IRWXU | S_IXGRP | S_IXOTH);
     CreateSerializedPropertyInfo();
     if (__system_property_area_init()) {
+#ifndef HYBRIS_BUILD
         LOG(FATAL) << "Failed to initialize property area";
+#endif
     }
     if (!property_info_area.LoadDefaultPath()) {
         LOG(FATAL) << "Failed to load serialized property info file";

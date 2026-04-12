@@ -285,6 +285,7 @@ Result<void> SetProcessAttributes(const ProcessAttributes& attr, InterprocessFif
     return {};
 }
 
+#ifndef HYBRIS_BUILD
 Result<void> WritePidToFiles(std::vector<std::string>* files) {
     if (files->empty()) {
         // No files to write pid to, exit early.
@@ -340,6 +341,7 @@ Result<void> WritePidToFiles(std::vector<std::string>* files) {
     }
     return {};
 }
+#endif // !HYBRIS_BUILD
 
 }  // namespace init
 }  // namespace android

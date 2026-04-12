@@ -23,8 +23,10 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#ifndef HYBRIS_BUILD
 #include <map>
 #include <set>
+#endif
 #include <string>
 #include <vector>
 
@@ -52,7 +54,9 @@
 
 using namespace std::literals;
 
+#ifndef HYBRIS_BUILD
 using android::base::EndsWith;
+#endif
 using android::base::ParseInt;
 using android::base::ReadFileToString;
 using android::base::Split;
@@ -62,8 +66,10 @@ using android::properties::PropertyInfoEntry;
 static std::vector<std::string> passwd_files;
 
 // NOTE: Keep this in sync with the order used by init.cpp LoadBootScripts()
+#ifndef HYBRIS_BUILD
 static const std::vector<std::string> partition_search_order =
         std::vector<std::string>({"system", "system_ext", "odm", "vendor", "product"});
+#endif
 
 static std::vector<std::pair<std::string, int>> GetVendorPasswd(const std::string& passwd_file) {
     std::string passwd;
@@ -146,6 +152,15 @@ namespace android {
 namespace init {
 
 void PrintUsage() {
+#ifdef HYBRIS_BUILD
+    std::cout << "usage: host_init_verifier [options] <init rc file>\n"
+                 "\n"
+                 "Tests an init script for correctness\n"
+                 "\n"
+                 "-p FILE\tSearch this passwd file for users and groups\n"
+                 "--property_contexts=FILE\t Use this file for property_contexts\n"
+              << std::endl;
+#else
     fprintf(stdout, R"(usage: host_init_verifier [options]
 
 Tests init script(s) for correctness.
@@ -164,6 +179,7 @@ Multiple script mode options:
   --out_vendor=DIR            Path to the output product directory for the vendor partition.
   --out_product=DIR           Path to the output product directory for the product partition.
 )");
+#endif
 }
 
 Result<InterfaceInheritanceHierarchyMap> ReadInterfaceInheritanceHierarchy() {
@@ -210,18 +226,22 @@ int main(int argc, char** argv) {
     android::base::SetMinimumLogSeverity(android::base::ERROR);
 
     auto property_infos = std::vector<PropertyInfoEntry>();
+#ifndef HYBRIS_BUILD
     std::map<std::string, std::string> partition_map;
+#endif
 
     while (true) {
         static const char kPropertyContexts[] = "property-contexts=";
         static const struct option long_options[] = {
                 {"help", no_argument, nullptr, 'h'},
                 {kPropertyContexts, required_argument, nullptr, 0},
+#ifndef HYBRIS_BUILD
                 {"out_system", required_argument, nullptr, 0},
                 {"out_system_ext", required_argument, nullptr, 0},
                 {"out_odm", required_argument, nullptr, 0},
                 {"out_vendor", required_argument, nullptr, 0},
                 {"out_product", required_argument, nullptr, 0},
+#endif
                 {nullptr, 0, nullptr, 0},
         };
 
@@ -237,6 +257,7 @@ int main(int argc, char** argv) {
                 if (long_options[option_index].name == kPropertyContexts) {
                     HandlePropertyContexts(optarg, &property_infos);
                 }
+#ifndef HYBRIS_BUILD
                 for (const auto& p : partition_search_order) {
                     if (long_options[option_index].name == "out_" + p) {
                         if (partition_map.find(p) != partition_map.end()) {
@@ -247,6 +268,7 @@ int main(int argc, char** argv) {
                                 EndsWith(optarg, "/") ? optarg : std::string(optarg) + "/";
                     }
                 }
+#endif
                 break;
             case 'h':
                 PrintUsage();
@@ -265,7 +287,11 @@ int main(int argc, char** argv) {
 
     // If provided, use the partition map to check multiple init rc files.
     // Otherwise, check a single init rc file.
+#ifdef HYBRIS_BUILD
+    if (argc != 1) {
+#else
     if ((!partition_map.empty() && argc != 0) || (partition_map.empty() && argc != 1)) {
+#endif
         PrintUsage();
         return EXIT_FAILURE;
     }
@@ -282,6 +308,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
+#ifndef HYBRIS_BUILD
     if (!partition_map.empty()) {
         std::vector<std::string> vendor_prefixes;
         for (const auto& partition : {"vendor", "odm"}) {
@@ -291,6 +318,7 @@ int main(int argc, char** argv) {
         }
         InitializeHostSubcontext(vendor_prefixes);
     }
+#endif
 
     const BuiltinFunctionMap& function_map = GetBuiltinFunctionMap();
     Action::set_function_map(&function_map);
@@ -301,6 +329,7 @@ int main(int argc, char** argv) {
     parser.AddSectionParser("on", std::make_unique<ActionParser>(&am, GetSubcontext()));
     parser.AddSectionParser("import", std::make_unique<HostImportParser>());
 
+#ifndef HYBRIS_BUILD
     if (!partition_map.empty()) {
         for (const auto& p : partition_search_order) {
             if (partition_map.find(p) != partition_map.end()) {
@@ -308,6 +337,9 @@ int main(int argc, char** argv) {
             }
         }
     } else {
+#else
+    {
+#endif
         if (!parser.ParseConfigFileInsecure(*argv, true /* follow_symlinks */)) {
           // Follow symlinks as inputs during build execution in Bazel's
           // execution root are symlinks, unlike Soong or Make.

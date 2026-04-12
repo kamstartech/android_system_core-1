@@ -94,18 +94,22 @@ Result<uid_t> DecodeUid(const std::string& name) {
  */
 Result<int> CreateSocket(const std::string& name, int type, bool passcred, bool should_listen,
                          mode_t perm, uid_t uid, gid_t gid, const std::string& socketcon) {
+#ifndef HYBRIS_BUILD
     if (!socketcon.empty()) {
         if (setsockcreatecon(socketcon.c_str()) == -1) {
             return ErrnoError() << "setsockcreatecon(\"" << socketcon << "\") failed";
         }
     }
+#endif
 
     android::base::unique_fd fd(socket(PF_UNIX, type, 0));
     if (fd < 0) {
         return ErrnoError() << "Failed to open socket '" << name << "'";
     }
 
+#ifndef HYBRIS_BUILD
     if (!socketcon.empty()) setsockcreatecon(nullptr);
+#endif
 
     struct sockaddr_un addr;
     memset(&addr, 0 , sizeof(addr));
@@ -116,10 +120,12 @@ Result<int> CreateSocket(const std::string& name, int type, bool passcred, bool 
         return ErrnoError() << "Failed to unlink old socket '" << name << "'";
     }
 
+#ifndef HYBRIS_BUILD
     std::string secontext;
     if (SelabelLookupFileContext(addr.sun_path, S_IFSOCK, &secontext) && !secontext.empty()) {
         setfscreatecon(secontext.c_str());
     }
+#endif
 
     if (passcred) {
         int on = 1;
@@ -131,9 +137,11 @@ Result<int> CreateSocket(const std::string& name, int type, bool passcred, bool 
     int ret = bind(fd.get(), (struct sockaddr*)&addr, sizeof(addr));
     int savederrno = errno;
 
+#ifndef HYBRIS_BUILD
     if (!secontext.empty()) {
         setfscreatecon(nullptr);
     }
+#endif
 
     auto guard = android::base::make_scope_guard([&addr] { unlink(addr.sun_path); });
 
@@ -163,7 +171,12 @@ Result<int> CreateSocket(const std::string& name, int type, bool passcred, bool 
 
 Result<std::string> ReadFile(const std::string& path) {
     android::base::unique_fd fd(
+#ifdef HYBRIS_BUILD
+        // Allow symlinks in hybris
+        TEMP_FAILURE_RETRY(open(path.c_str(), O_RDONLY | O_CLOEXEC)));
+#else
         TEMP_FAILURE_RETRY(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC)));
+#endif
     if (fd == -1) {
         return ErrnoError() << "open() failed";
     }

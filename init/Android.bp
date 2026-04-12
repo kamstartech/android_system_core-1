@@ -256,6 +256,17 @@ cc_library_static {
 }
 
 cc_library_static {
+    name: "libinit_hybris",
+    defaults: ["libinit_defaults"],
+    cflags: [
+        "-DHYBRIS_BUILD",
+        "-DSYSTEMD_SELINUX",
+        "-Wno-unused-function",
+        "-Wno-unused-variable",
+    ],
+}
+
+cc_library_static {
     name: "libinit.microdroid",
     defaults: [
         "avf_build_flags_cc",
@@ -690,4 +701,19 @@ phony {
         true: [],
         default: ["init_first_stage"],
     }),
+}
+
+// droid-hal-init: hybris variant of init for SailfishOS
+cc_binary {
+    name: "droid_hal_init",
+    stem: "droid-hal-init",
+    defaults: ["init_second_stage_defaults"],
+    srcs: ["main.cpp"],
+    static_libs: ["libinit_hybris"],
+    cflags: [
+        "-DHYBRIS_BUILD",
+        "-DSYSTEMD_SELINUX",
+        "-Wno-unused-function",
+        "-Wno-unused-variable",
+    ],
 }

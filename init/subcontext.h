@@ -71,7 +71,9 @@ class Subcontext {
 
 int SubcontextMain(int argc, char** argv, const BuiltinFunctionMap* function_map);
 void InitializeSubcontext();
+#ifndef HYBRIS_BUILD
 void InitializeHostSubcontext(std::vector<std::string> vendor_prefixes);
+#endif
 Subcontext* GetSubcontext();
 bool SubcontextChildReap(pid_t pid);
 void SubcontextTerminate();

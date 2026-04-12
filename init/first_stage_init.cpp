@@ -118,6 +118,7 @@ bool ForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) 
            cmdline.find("androidboot.force_normal_boot=1") != std::string::npos;
 }
 
+#ifndef SYSTEMD_SELINUX
 static void Copy(const char* src, const char* dst) {
     if (link(src, dst) == 0) {
         LOG(INFO) << "hard linking " << src << " to " << dst << " succeeded";
@@ -157,6 +158,7 @@ void PrepareSwitchRoot() {
         Copy(snapuserd, dst);
     }
 }
+#endif // !SYSTEMD_SELINUX
 
 std::string GetPageSizeSuffix() {
     static const size_t page_size = sysconf(_SC_PAGE_SIZE);
@@ -348,16 +350,27 @@ int FirstStageMain(int argc, char** argv) {
     CHECKCALL(setenv("PATH", _PATH_DEFPATH, 1));
     // Get the basic filesystem setup we need put together in the initramdisk
     // on / and then we'll let the rc file figure out the rest.
+#ifndef HYBRIS_BUILD
     CHECKCALL(mount("tmpfs", "/dev", "tmpfs", MS_NOSUID, "mode=0755"));
     CHECKCALL(mkdir("/dev/pts", 0755));
     CHECKCALL(mkdir("/dev/socket", 0755));
+#else
+    // hybris: /dev is already mounted by systemd, just ensure /dev/socket exists
+    (mkdir)("/dev/socket", 0755);
+#endif
     CHECKCALL(mkdir("/dev/dm-user", 0755));
+#ifndef HYBRIS_BUILD
     CHECKCALL(mount("devpts", "/dev/pts", "devpts", 0, NULL));
+#endif
 #define MAKE_STR(x) __STRING(x)
+#ifndef HYBRIS_BUILD
     CHECKCALL(mount("proc", "/proc", "proc", 0, "hidepid=2,gid=" MAKE_STR(AID_READPROC)));
+#endif
 #undef MAKE_STR
     // Don't expose the raw commandline to unprivileged processes.
+#ifndef HYBRIS_BUILD
     CHECKCALL(chmod("/proc/cmdline", 0440));
+#endif
     std::string cmdline;
     android::base::ReadFileToString("/proc/cmdline", &cmdline);
     // Don't expose the raw bootconfig to unprivileged processes.
@@ -366,27 +379,38 @@ int FirstStageMain(int argc, char** argv) {
     android::base::ReadFileToString("/proc/bootconfig", &bootconfig);
     gid_t groups[] = {AID_READPROC};
     CHECKCALL(setgroups(arraysize(groups), groups));
+#ifndef HYBRIS_BUILD
     CHECKCALL(mount("sysfs", "/sys", "sysfs", 0, NULL));
+#endif
+#ifndef SYSTEMD_SELINUX
     CHECKCALL(mount("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, NULL));
+#endif
 
+#ifndef HYBRIS_BUILD
     CHECKCALL(mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11)));
+#endif
 
     if constexpr (WORLD_WRITABLE_KMSG) {
         CHECKCALL(mknod("/dev/kmsg_debug", S_IFCHR | 0622, makedev(1, 11)));
     }
 
+#ifndef HYBRIS_BUILD
     CHECKCALL(mknod("/dev/random", S_IFCHR | 0666, makedev(1, 8)));
     CHECKCALL(mknod("/dev/urandom", S_IFCHR | 0666, makedev(1, 9)));
+#endif
 
     // This is needed for log wrapper, which gets called before ueventd runs.
+#ifndef HYBRIS_BUILD
     CHECKCALL(mknod("/dev/ptmx", S_IFCHR | 0666, makedev(5, 2)));
     CHECKCALL(mknod("/dev/null", S_IFCHR | 0666, makedev(1, 3)));
+#endif
 
     // These below mounts are done in first stage init so that first stage mount can mount
     // subdirectories of /mnt/{vendor,product}/.  Other mounts, not required by first stage mount,
     // should be done in rc files.
     // Mount staging areas for devices managed by vold
     // See storage config details at http://source.android.com/devices/storage/
+#ifndef HYBRIS_BUILD
     CHECKCALL(mount("tmpfs", "/mnt", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV,
                     "mode=0755,uid=0,gid=1000"));
     // /mnt/vendor is used to mount vendor-specific partitions that can not be
@@ -395,15 +419,20 @@ int FirstStageMain(int argc, char** argv) {
     // /mnt/product is used to mount product-specific partitions that can not be
     // part of the product partition, e.g. because they are mounted read-write.
     CHECKCALL(mkdir("/mnt/product", 0755));
+#endif
 
     // /debug_ramdisk is used to preserve additional files from the debug ramdisk
+#ifndef HYBRIS_BUILD
     CHECKCALL(mount("tmpfs", "/debug_ramdisk", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV,
                     "mode=0755,uid=0,gid=0"));
+#endif
 
     // /second_stage_resources is used to preserve files from first to second
     // stage init
+#ifndef HYBRIS_BUILD
     CHECKCALL(mount("tmpfs", kSecondStageRes, "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV,
                     "mode=0755,uid=0,gid=0"));
+#endif
 
     if (IsMicrodroid() && android::virtualization::IsOpenDiceChangesFlagEnabled()) {
         CHECKCALL(mount("tmpfs", "/microdroid_resources", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV,
@@ -511,6 +540,7 @@ int FirstStageMain(int argc, char** argv) {
         setenv("INIT_FORCE_DEBUGGABLE", "true", 1);
     }
 
+#ifndef SYSTEMD_SELINUX
     if (ForceNormalBoot(cmdline, bootconfig)) {
         mkdir("/first_stage_ramdisk", 0755);
         PrepareSwitchRoot();
@@ -540,6 +570,7 @@ int FirstStageMain(int argc, char** argv) {
             LOG(FATAL) << "Failed to mount required partitions early ...";
         }
     }
+#endif // !SYSTEMD_SELINUX
 
     struct stat new_root_info {};
     if (stat("/", &new_root_info) != 0) {
@@ -581,7 +612,11 @@ int FirstStageMain(int argc, char** argv) {
     }
 #endif
 
+#ifdef HYBRIS_BUILD
+    const char* path = "/sbin/droid-hal-init";
+#else
     const char* path = "/system/bin/init";
+#endif
     const char* args[] = {path, "selinux_setup", nullptr};
     execv(path, const_cast<char**>(args));
 
