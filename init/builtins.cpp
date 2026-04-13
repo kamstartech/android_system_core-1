@@ -1403,11 +1403,16 @@ static Result<void> do_hybridos_boot_select(const BuiltinArguments& args) {
 
             if (clean_name[0]) {
                 LOG(INFO) << "HybridOS: user selected distro '" << clean_name
-                          << "' (raw: " << raw_path << ") — performing switch_root handover";
-                // DoHybridOSBoot does not return on success.
-                DoHybridOSBoot(clean_name);
-                // If we get here, handover failed
-                LOG(ERROR) << "HybridOS: switch_root to '" << clean_name << "' failed, continuing Android boot";
+                          << "' (raw: " << raw_path << ") — triggering clean reboot for handover";
+                // Use the established reboot path: HandlePowerctlMessage triggers
+                // a proper Android shutdown (stop services, sync, then DoHybridOSBoot)
+                // instead of calling DoHybridOSBoot directly from a running system.
+                // Direct DoHybridOSBoot from cold-boot causes panics because services
+                // are killed abruptly (kill(-1, SIGKILL)) instead of stopped gracefully.
+                std::string reboot_cmd = "reboot,hybridos," + std::string(clean_name);
+                HandlePowerctlMessage(reboot_cmd);
+                // HandlePowerctlMessage queues the shutdown — it returns immediately.
+                // Init's main loop will process the shutdown action.
                 return {};
             }
         }
