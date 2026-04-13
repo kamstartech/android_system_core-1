@@ -1027,7 +1027,11 @@ void HandlePowerctlMessage(const std::string& command) {
                 } else {
                     LOG(INFO) << "HybridOS: Android services stopped, booting " << distro;
                     DoHybridOSBoot(distro);
-                    LOG(ERROR) << "HybridOS: handover failed, falling back to reboot";
+                    LOG(ERROR) << "HybridOS: handover failed, falling back to normal reboot";
+                    // Use empty target for fallback — "hybridos,<distro>" is not a valid
+                    // bootloader target and would cause fastboot/bootloader mode.
+                    DoReboot(cmd, command, "", run_fsck);
+                    return Result<void>{};
                 }
             } else {
                 LOG(ERROR) << "HybridOS: no distro specified for hybridos target, rebooting normally";
