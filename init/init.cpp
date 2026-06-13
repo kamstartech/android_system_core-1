@@ -80,7 +80,6 @@
 #include "proto_utils.h"
 #include "reboot.h"
 #include "reboot_utils.h"
-#include "hybridos_boot.h"
 #include "second_stage_resources.h"
 #include "security.h"
 #include "selabel.h"
@@ -934,6 +933,7 @@ static Result<void> ConnectEarlyStageSnapuserdAction(const BuiltinArguments& arg
 }
 
 int SecondStageMain(int argc, char** argv) {
+    LOG(INFO) << "HybridOS: Starting SecondStageMain (v2.2-fixed)";
     if (REBOOT_BOOTLOADER_ON_PANIC) {
         InstallRebootSignalHandlers();
     }
@@ -950,7 +950,7 @@ int SecondStageMain(int argc, char** argv) {
     InitKernelLogging(argv);
     LOG(INFO) << "init second stage started!";
 
-#ifndef SYSTEMD_SELINUX
+#if !defined(SYSTEMD_SELINUX) && !defined(HYBRIS_BUILD)
     SelinuxSetupKernelLogging();
 #endif
 
@@ -1000,7 +1000,9 @@ int SecondStageMain(int argc, char** argv) {
         UmountDebugRamdisk();
     }
 
+    LOG(INFO) << "HybridOS: Calling PropertyInit()";
     PropertyInit();
+    LOG(INFO) << "HybridOS: PropertyInit() done";
 
     // Umount second stage resources after property service has read the .prop files.
     UmountSecondStageRes();
@@ -1011,9 +1013,11 @@ int SecondStageMain(int argc, char** argv) {
     }
 
     // Mount extra filesystems required during second stage init
+    LOG(INFO) << "HybridOS: Calling MountExtraFilesystems()";
     MountExtraFilesystems();
 
-#ifndef SYSTEMD_SELINUX
+#if !defined(SYSTEMD_SELINUX) && !defined(HYBRIS_BUILD)
+    LOG(INFO) << "HybridOS: Initializing SELinux labels";
     SelabelInitialize();
     SelinuxRestoreContext();
 #endif
@@ -1030,6 +1034,7 @@ int SecondStageMain(int argc, char** argv) {
 
     InstallSignalFdHandler(&epoll);
     InstallInitNotifier(&epoll);
+    LOG(INFO) << "HybridOS: Starting property service";
     StartPropertyService(&property_fd);
 
     // Make the time that init stages started available for bootstat to log.
@@ -1050,18 +1055,49 @@ int SecondStageMain(int argc, char** argv) {
     const BuiltinFunctionMap& function_map = GetBuiltinFunctionMap();
     Action::set_function_map(&function_map);
 
-#ifndef HYBRIS_BUILD
+#ifdef HYBRIS_BUILD
+    // Re-enabled for hybris in single-namespace mode (NeedsTwoMountNamespaces()==false).
+    // Records bootstrap_ns_id==default_ns_id==current so perform_apex_config can find the
+    // current mount namespace and linkerconfig regenerates the Android way. NON-FATAL:
+    // some ChangeMount calls (/apex, /linkerconfig) may misbehave in the hybris env, and a
+    // partial failure must NOT brick boot — log and continue (the persist-snapshot crutch
+    // in droid-hal-startup.sh still provides a working linkerconfig as fallback).
+    if (!SetupMountNamespaces()) {
+        LOG(ERROR) << "HYBRIS: SetupMountNamespaces partially failed (continuing)";
+    }
+    // TRD-018: unify libbinder.so so vendor HALs / qcrild don't load two distinct
+    // /system + /vendor copies (→ "Mixing copies of libbinder" Parcel aborts). This MUST
+    // run AFTER SetupMountNamespaces — its ChangeMount("/", MS_SHARED|MS_REC) reverts any
+    // earlier bind done by droid-hal-startup.sh. Bind /vendor/<lib>/libbinder.so over the
+    // /system path so both resolve to the single vendor copy. HYBRIS-only (guarded below).
+    for (const char* libdir : {"lib", "lib64"}) {
+        std::string sys = std::string("/system/") + libdir + "/libbinder.so";
+        std::string ven = std::string("/vendor/") + libdir + "/libbinder.so";
+        if (access(sys.c_str(), F_OK) == 0 && access(ven.c_str(), F_OK) == 0) {
+            if (mount(ven.c_str(), sys.c_str(), nullptr, MS_BIND, nullptr) == 0) {
+                LOG(INFO) << "HYBRIS: bound " << ven << " -> " << sys << " (libbinder unify)";
+            } else {
+                PLOG(ERROR) << "HYBRIS: failed to bind " << ven << " -> " << sys;
+            }
+        }
+    }
+#else
     if (!SetupMountNamespaces()) {
         PLOG(FATAL) << "SetupMountNamespaces failed";
     }
 #endif
 
+#ifndef HYBRIS_BUILD
+    LOG(INFO) << "HybridOS: Initializing subcontext";
     InitializeSubcontext();
+#endif
 
     ActionManager& am = ActionManager::GetInstance();
     ServiceList& sm = ServiceList::GetInstance();
 
+    LOG(INFO) << "HybridOS: Loading boot scripts";
     LoadBootScripts(am, sm);
+    LOG(INFO) << "HybridOS: Loading boot scripts done";
 
     // Turning this on and letting the INFO logging be discarded adds 0.2s to
     // Nexus 9 boot time, so it's disabled by default.

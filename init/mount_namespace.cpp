@@ -80,6 +80,15 @@ bool NeedsTwoMountNamespaces() {
     if (IsRecoveryMode()) return false;
     // In microdroid, there's only one set of APEXes in built-in directories include block devices.
     if (IsMicrodroid()) return false;
+#ifdef HYBRIS_BUILD
+    // SailfishOS (droid-hal-init) is NOT PID 1 — the app session descends from
+    // systemd, not init. The two-namespace split would isolate apexd's mounts in
+    // init's private namespace, invisible to the SFOS session. SFOS also has only
+    // read-only /system APEXes (no updatable /data apexes), exactly the microdroid
+    // condition. Single namespace keeps APEXes visible AND lets perform_apex_config
+    // find the current mount namespace so linkerconfig can regenerate.
+    return false;
+#endif
     return true;
 }
 
