@@ -63,7 +63,6 @@ init_device_sources = [
     "first_stage_init.cpp",
     "first_stage_mount.cpp",
     "fscrypt_init_extensions.cpp",
-    "hybridos_boot.cpp",
     "init.cpp",
     "lmkd_service.cpp",
     "modalias_handler.cpp",
@@ -277,7 +276,7 @@ cc_library_static {
 }
 
 phony {
-    name: "init",
+    name: "android_init_phony",
     required: [
         "init_second_stage",
     ],
@@ -285,7 +284,7 @@ phony {
 
 cc_defaults {
     name: "init_second_stage_defaults",
-    stem: "init",
+    stem: "android_init",
     defaults: ["init_defaults"],
     srcs: ["main.cpp"],
     symlinks: ["ueventd"],
@@ -704,10 +703,14 @@ phony {
 }
 
 // droid-hal-init: hybris variant of init for SailfishOS
+// No symlinks: ueventd is installed via the SailfishOS droid-hal RPM at
+// /sbin/droid-hal-init — the Android build-time ueventd symlink is unused
+// and conflicts with init_second_stage's ueventd symlink on non-hybris products.
 cc_binary {
     name: "droid_hal_init",
     stem: "droid-hal-init",
     defaults: ["init_second_stage_defaults"],
+    symlinks: [],
     srcs: ["main.cpp"],
     static_libs: ["libinit_hybris"],
     cflags: [
