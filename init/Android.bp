@@ -287,12 +287,12 @@ cc_defaults {
     stem: "android_init",
     defaults: ["init_defaults"],
     srcs: ["main.cpp"],
-    symlinks: ["ueventd"],
 }
 
 cc_binary {
     name: "init_second_stage",
     defaults: ["init_second_stage_defaults"],
+    symlinks: ["ueventd"],
     static_libs: ["libinit"],
     visibility: ["//visibility:any_system_partition"],
     required: [
@@ -703,14 +703,12 @@ phony {
 }
 
 // droid-hal-init: hybris variant of init for SailfishOS
-// No symlinks: ueventd is installed via the SailfishOS droid-hal RPM at
-// /sbin/droid-hal-init — the Android build-time ueventd symlink is unused
-// and conflicts with init_second_stage's ueventd symlink on non-hybris products.
+// Intentionally no symlinks: ueventd symlink belongs to init_second_stage only.
+// droid-hal-init is invoked directly at /sbin/droid-hal-init (via droid-hal RPM).
 cc_binary {
     name: "droid_hal_init",
     stem: "droid-hal-init",
     defaults: ["init_second_stage_defaults"],
-    symlinks: [],
     srcs: ["main.cpp"],
     static_libs: ["libinit_hybris"],
     cflags: [
